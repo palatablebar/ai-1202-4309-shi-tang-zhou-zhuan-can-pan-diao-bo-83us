@@ -21,6 +21,8 @@
 
 `request` 是同一身份下的幂等键。`at` 使用 UTC Unix 秒，省略时取当前时间。`limit` 范围为 1 至 20。已验证身份可通过 `follows` 指向自己的上一条请求，查询词「还有呢」会沿用原问题，并读取当前词典、目录与授权。相同请求键不能用于不同的输入。批量查询发送到 `POST /api/route-trays/batch`，请求体为 `{"queries":[...]}`，最多 24 条，整批使用同一个发布版号。
 
+「还有呢」是同一张申请的续查（下一批）：服务沿 `follows` 链取回原申请记录，续查检索范围锁定原申请实际推荐站点所在的片区（来源行的 `group`）；当前词典仍参与原问题改写，因此词典更新后改名的可用站会照常进入推荐排序。链上已经推荐过的站点键在召回前剔除，不占用本次 `limit` 名额，`limit` 只作用于新站点；连续「还有呢」会沿链累积排除。续查请求未携带 `facts`（或只重报部分字段）时，盘数等核算参数照原申请继承，显式给出的字段覆盖原值；候选仍按原申请 `needed` 做产能裁决，产能不足记 `CAPACITY_SHORT` 且不渲染，没有合格新站时 `rows` 为空、`status=insufficient_evidence`，不以已推荐或外片区站点凑数。续查响应额外带 `continuation` 块：`batch` 为续查批次序号（首次「还有呢」为 1）、`scope_groups` 为锁定片区、`skipped_keys` 为链上已推荐而跳过的键、`inherited_facts` 表示是否继承原申请核算参数。匿名身份承接会话返回 `CONVERSATION_REQUIRES_IDENTITY`，指向他人或不存在的请求返回 `UNKNOWN_PREVIOUS_REQUEST`，自引用返回 `SELF_REFERENCE`。
+
 | 请求字段 | JSON 类型 | 示例 |
 |---|---|---|
 | `needed` | 整数 | `130` |

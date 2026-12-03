@@ -38,7 +38,7 @@ from .contracts import Receipt
 from ..primitives import Problem
 
 
-def render(frame, terms, retrieval, policy):
+def render(frame, terms, retrieval, policy, continuation=None):
     if terms.edition != policy.edition or retrieval.edition != terms.edition:
         raise Problem('RECEIPT_VERSION_MISMATCH', status=409)
     entries, reasons, metrics = compile_result(frame, terms, retrieval, policy)
@@ -49,6 +49,8 @@ def render(frame, terms, retrieval, policy):
                'business_checks':policy.review,'retrieval_paths':retrieval.route_counts, 'versions':{'terms':terms.edition,'index':retrieval.edition,
                    'policy':policy.edition,'receipt':policy.edition},
                'business_result':operational_view(entries,reasons,terms), 'return_plan': return_plan(entries,metrics)}
+    if continuation is not None:
+        receipt['continuation'] = continuation
     return Receipt(policy.edition, terms.stamp, policy.signal_head, frame.request, receipt)
 
 

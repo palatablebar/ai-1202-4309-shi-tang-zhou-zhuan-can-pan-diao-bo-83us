@@ -14,6 +14,10 @@ def initialize(connection):
         raise RuntimeError(f'Unsupported catalog schema {existing}; expected {SCHEMA_VERSION}')
     if existing < SCHEMA_VERSION:
         connection.executescript(SCHEMA_PATH.read_text(encoding='utf-8'))
+    # Additive migration for ledgers created before continuation context existed.
+    columns = {row['name'] for row in connection.execute('PRAGMA table_info(served_requests)')}
+    if columns and 'context' not in columns:
+        connection.execute('ALTER TABLE served_requests ADD COLUMN context TEXT')
 
 
 

@@ -4,12 +4,16 @@ from .present import render
 from ..primitives import Problem, decode, fingerprint, stable
 
 
+CONTEXT_COLUMNS = ('edition', 'signal_head', 'question', 'input_stamp')
+
+
 def stored(connection, owner, request):
     packet = connection.execute('SELECT * FROM served_requests WHERE owner = ? AND request_id = ?',(owner,request)).fetchone()
     if packet is None:
         return None
-    attrs = {key:packet[key] for key in ('edition','signal_head','question','input_stamp')}
+    attrs = {key:packet[key] for key in CONTEXT_COLUMNS}
     attrs['result'] = decode(packet['response'])
+    attrs['context'] = decode(packet['context']) if packet['context'] else None
     return attrs
 
 
@@ -23,20 +27,47 @@ def guard(connection, owner, request, message):
     return receipt,digest
 
 
-def issue(connection, original, owner, stamp, frame, terms, retrieval, policy):
-    view = render(frame,terms,retrieval,policy)
+def build_context(frame, result, previous_context=None):
+    """Immutable application context carried by a receipt.
+
+    The scope of an application is the set of 片区 (`group`) represented by the
+    stations actually recommended in its batch.  Recommended keys are merged with
+    any earlier issuance of the same id so a re-authorization retry can never
+    erase stations the dispatcher already saw.
+    """
+    context = {
+        'parent': frame.follows,
+        'facts': dict(frame.facts),
+        'groups': sorted({row['group'] for row in result['rows'] if row.get('group')}),
+        'recommended': [row['key'] for row in result['rows']],
+    }
+    if previous_context:
+        context['groups'] = sorted(set(context['groups']) | set(previous_context.get('groups', ())))
+        merged = []
+        for identifier in (*previous_context.get('recommended', ()), *context['recommended']):
+            if identifier not in merged:
+                merged.append(identifier)
+        context['recommended'] = merged
+    return context
+
+
+def issue(connection, original, owner, stamp, frame, terms, retrieval, policy, continuation=None):
+    view = render(frame,terms,retrieval,policy,continuation)
     result = view.summary()
     compact = stable(result)
+    context = build_context(frame, result, original.get('context') if original is not None else None)
+    context_stamp = stable(context)
     lookup = {'edition':view.edition,'signal':view.signal_head,'question':terms.original,'response':compact,
-              'owner':owner,'request':view.request,'stamp':stamp}
+              'owner':owner,'request':view.request,'stamp':stamp,'context':context_stamp}
     if original is not None:
         if stable(original['result']) == compact:
             return result
-        sql = '''UPDATE served_requests SET edition=:edition,signal_head=:signal,question=:question,response=:response
+        sql = '''UPDATE served_requests SET edition=:edition,signal_head=:signal,question=:question,response=:response,
+                  context=:context
                   WHERE owner=:owner AND request_id=:request AND input_stamp=:stamp'''
     else:
-        sql = '''INSERT INTO served_requests (owner,request_id,input_stamp,edition,signal_head,question,response)
-                 VALUES (:owner,:request,:stamp,:edition,:signal,:question,:response)'''
+        sql = '''INSERT INTO served_requests (owner,request_id,input_stamp,edition,signal_head,question,response,context)
+                 VALUES (:owner,:request,:stamp,:edition,:signal,:question,:response,:context)'''
     written = connection.execute(sql,lookup)
     if written.rowcount != 1:
         raise Problem('REQUEST_ID_CONFLICT','request',409)
@@ -44,10 +75,43 @@ def issue(connection, original, owner, stamp, frame, terms, retrieval, policy):
 
 
 def previous(connection, actor, follows):
+    """Load the pointed request together with its whole follows chain.
+
+    Returns the immediate parent's edition/question (the query-understanding
+    stage only needs those), plus the root application's original facts and
+    片区 scope and every station already recommended anywhere on the chain.
+    """
     saved = stored(connection,actor,follows) if follows else None
-    if saved:
-        return {key:saved[key] for key in ('edition','question')}
-    return None
+    if saved is None:
+        return None
+    chain = []
+    cursor = follows
+    seen = set()
+    while cursor and cursor not in seen:
+        seen.add(cursor)
+        node = stored(connection,actor,cursor)
+        if node is None:
+            break
+        chain.append(node)
+        cursor = (node.get('context') or {}).get('parent')
+    root = chain[-1] if chain else saved
+    root_context = root.get('context') or {}
+    excluded = []
+    for node in chain:
+        node_context = node.get('context') or {}
+        for identifier in (*node_context.get('recommended', ()),
+                           *(row['key'] for row in node['result'].get('rows', ()))):
+            if identifier not in excluded:
+                excluded.append(identifier)
+    return {
+        'edition': saved['edition'],
+        'question': saved['question'],
+        'root_question': root['question'],
+        'root_facts': root_context.get('facts') or {},
+        'root_groups': tuple(root_context.get('groups') or ()),
+        'excluded_keys': tuple(excluded),
+        'chain_depth': len(chain),
+    }
 
 
 def reconcile(connection, capacity=150):

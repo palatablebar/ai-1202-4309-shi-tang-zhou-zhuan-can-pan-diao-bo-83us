@@ -28,5 +28,9 @@
 | TRAP-50 | 两条召回路径分数级差过大 | 采用秩融合，缩放后排序一致 | `src/trayloop/station_postings/postings.py` | `tests/test_recall.py::TestRecall::test_rank_fusion_is_invariant_under_channel_scaling` |
 | TRAP-53 | 同批次其余请求有不同长度 | 按请求独立构造和裁决候选 | `src/trayloop/transfer_plan/service.py` | `tests/test_receipt.py::TestReceipt::test_mixed_batch_matches_single_request` |
 | TRAP-54 | 词典更新时旧检索条目被复用 | 联动更新各阶段版本与输入指纹 | `src/trayloop/capacity_vintages/service.py` | `tests/test_receipt.py::TestReceipt::test_revision_invalidates_every_stage_and_returns_from_new_process` |
+| TRAP-55 | 「还有呢」重复返回首批已推荐站 | 沿 follows 链累积剔除已推荐键，剔除发生在限额切片之前 | `src/trayloop/transfer_plan/service.py`、`src/trayloop/station_postings/service.py` | `tests/test_continuation.py::TestContinuationBatch::test_chain_returns_next_batches_and_history_never_takes_slots` |
+| TRAP-56 | 新释义把外片区候选带入续查 | 续查检索范围锁定原申请推荐站点的 `group`，当前词典改写仍生效 | `src/trayloop/desk.py`、`src/trayloop/station_postings/service.py` | `tests/test_continuation.py::TestContinuationBatch::test_broad_new_dictionary_definition_does_not_cross_district_scope` |
+| TRAP-57 | 续查未重报盘数导致核算缺参 | 继承原申请 facts，显式 facts 覆盖；产能不足留空 | `src/trayloop/tray_request/service.py`、`src/trayloop/transfer_plan/service.py` | `tests/test_continuation.py::TestContinuationBatch::test_followup_uses_original_counts_but_accepts_reported_override` |
+| TRAP-58 | 改名站在词典更新后退出续查排序 | 用当前版词典重写原问题，改名同键站以新修订进入排序 | `src/trayloop/tray_request/service.py`、`src/trayloop/station_postings/postings.py` | `tests/test_continuation.py::TestContinuationBatch::test_chain_returns_next_batches_and_history_never_takes_slots` |
 
 变动的完整示例在 `sample_data/wash-station-feed.json`。依次执行登记、发布、正常查询、线上事件、退化查询、增量发布及回滚，由 `demo` 在独立台账重放。

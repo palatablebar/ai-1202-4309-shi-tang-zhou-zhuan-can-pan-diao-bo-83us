@@ -33,9 +33,28 @@ def calculate(conn, catalog, owner, message):
     replayed, payload_stamp = results.guard(conn,identity,frame.request,message)
     market_status = signals.snapshot(conn,catalog,frame.at)
     rewritten = language.prepare(frame,catalog,incoming)
-    eligible = finder.retrieve(rewritten,catalog,frame,market_status)
+    if rewritten.carried and incoming is not None:
+        # 续查沿用原申请的片区与已推荐历史；当前词典仍参与改写，改名站照常进入排序。
+        scope_groups = incoming['root_groups']
+        excluded = incoming['excluded_keys']
+        continuation = {
+            'kind': 'next_batch',
+            'follows': frame.follows,
+            'batch': incoming['chain_depth'],
+            'scope_groups': list(scope_groups),
+            'skipped_keys': list(excluded),
+            'inherited_facts': bool(incoming.get('root_facts')),
+            'limit': frame.size,
+        }
+    else:
+        scope_groups = None
+        excluded = ()
+        continuation = None
+    eligible = finder.retrieve(rewritten,catalog,frame,market_status,
+                               scope_groups=scope_groups,excluded=excluded)
     choices = review.decide(eligible,market_status,frame,rewritten)
-    return results.issue(conn,replayed,identity,payload_stamp,frame,rewritten,eligible,choices)
+    return results.issue(conn,replayed,identity,payload_stamp,frame,rewritten,eligible,choices,
+                         continuation=continuation)
 
 
 class Desk:

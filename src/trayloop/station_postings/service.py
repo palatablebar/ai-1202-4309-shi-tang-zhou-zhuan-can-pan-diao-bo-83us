@@ -10,10 +10,21 @@ def searchable_entries(effective, data):
 
 
 class SearchRun:
-    def __init__(self, piece, request, conditions):
+    def __init__(self, piece, request, conditions, scope_groups=None, excluded=None):
         self.selector = conditions
-        self.scope = sorted((entry for code,entry in piece.rows.items()
-                             if visible_listing(entry,request.actor,request.at,conditions.states.get(code))),key=lambda row:row['key'])
+        excluded_keys = frozenset(excluded or ())
+        groups = frozenset(scope_groups) if scope_groups is not None else None
+        scoped = []
+        for code, entry in piece.rows.items():
+            if code in excluded_keys:
+                # 已经推荐过的站不占后续结果的名额：在进入任何召回通道前移除。
+                continue
+            if groups is not None and entry.get('group') not in groups:
+                # 续查范围仍是原申请的片区，当前词典的新释义不得把外片区候选带入。
+                continue
+            if visible_listing(entry,request.actor,request.at,conditions.states.get(code)):
+                scoped.append(entry)
+        self.scope = sorted(scoped,key=lambda row:row['key'])
         self.snapshot = piece
         self.query_cap = max(16,request.size*4)
 
@@ -31,9 +42,9 @@ class SearchRun:
         return marked,{kind:len(rows) for kind,rows in scores.items()}
 
 
-def retrieve(intent, edition, frame, live):
+def retrieve(intent, edition, frame, live, *, scope_groups=None, excluded=None):
     if not intent.edition == edition.number == live.edition or intent.stamp!=edition.stamp:
         raise Problem('RETRIEVAL_VERSION_CHANGED',status=409)
-    started = SearchRun(edition,frame,live)
+    started = SearchRun(edition,frame,live,scope_groups=scope_groups,excluded=excluded)
     matches,sizes = started.for_terms(intent)
     return Retrieval(edition.number,edition.stamp,matches,len(started.scope),sizes)
